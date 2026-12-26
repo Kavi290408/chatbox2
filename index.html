@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>My Chat App</title>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 600px; margin: 20px auto; padding: 0 10px; }
+    #chatPage { display: none; }
+    .rooms { display: flex; gap: 8px; }
+    .rooms div { flex: 1; border: 1px solid #ccc; padding: 8px; overflow-wrap: anywhere; }
+    #messages { height: 300px; overflow-y: auto; border: 1px solid #ccc; padding: 8px; margin: 10px 0; }
+    .mine { text-align: right; color: blue; }
+    .other { text-align: left; }
+    .notice { text-align: center; color: grey; }
+    #typing { height: 20px; color: grey; }
+    #error { color: red; }
+  </style>
+</head>
+<body>
+  <div id="joinPage">
+    <h2>Enter your name</h2>
+    <input id="nameInput">
+    <button onclick="joinChat()">Join</button>
+    <p id="error"></p>
+  </div>
+
+  <div id="chatPage">
+    <div class="rooms">
+      <div><button onclick="switchRoom('#general')">#general</button><p id="users-general"></p></div>
+      <div><button onclick="switchRoom('#random')">#random</button><p id="users-random"></p></div>
+      <div><button onclick="switchRoom('#homework')">#homework</button><p id="users-homework"></p></div>
+    </div>
+    <h3 id="roomName"></h3>
+    <div id="messages"></div>
+    <div id="typing"></div>
+    <input id="messageInput" placeholder="Type a message">
+    <button onclick="sendMessage()">Send</button>
+  </div>
+
+  <script>
+    const socket = new WebSocket("ws://" + location.host);
+    let myName = "";
+    let lastTypingSent = 0;
+    let typingTimers = {}; // one timer for each person typing
+
+    function get(id) {
+      return document.getElementById(id);
+    }
+
+    function send(data) {
+      socket.send(JSON.stringify(data));
+    }
+
+    function joinChat() {
+      send({ type: "join", name: get("nameInput").value });
+    }
+
+    function switchRoom(room) {
+      send({ type: "switch", room: room });
+    }
+
+    function sendMessage() {
+      send({ type: "chat", text: get("messageInput").value });
+      get("messageInput").value = "";
+    }
+
+    // textContent is safe: a message cannot run as HTML
+    function addLine(text, className) {
+      const line = document.createElement("p");
+      line.textContent = text;
+      line.className = className;
+      get("messages").appendChild(line);
+      get("messages").scrollTop = get("messages").scrollHeight;
+    }
+
+    function showTyping() {
+      const names = Object.keys(typingTimers);
+      if (names.length === 0) {
+        get("typing").textContent = "";
+      } else {
+        const word = names.length === 1 ? " is" : " are";
+        get("typing").textContent = names.join(", ") + word + " typing…";
+      }
+    }
+
+    function removeTyping(name) {
+      clearTimeout(typingTimers[name]);
+      delete typingTimers[name];
+      showTyping();
+    }
+
+    socket.onmessage = function (event) {
+      const data = JSON.parse(event.data);
+
+      if (data.type === "error") {
+        get("error").textContent = data.message;
+      }
+      if (data.type === "joined") {
+        myName = data.name;
+        get("joinPage").style.display = "none";
+        get("chatPage").style.display = "block";
+        get("roomName").textContent = "You are in " + data.room;
+        get("messages").textContent = "";
+        Object.keys(typingTimers).forEach(removeTyping);
+      }
+      if (data.type === "users") {
+        const id = "users-" + data.room.slice(1); // remove the #
+        get(id).textContent = data.names.join(", ");
+      }
+      if (data.type === "notice") {
+        addLine(data.message, "notice");
+        // if that person left, stop showing them as typing
+        Object.keys(typingTimers).forEach(function (name) {
+          if (data.message.startsWith(name + " left ")) removeTyping(name);
+        });
+      }
+      if (data.type === "chat") {
+        removeTyping(data.from);
+        const className = data.from === myName ? "mine" : "other";
+        addLine(data.from + ": " + data.text, className);
+      }
+      if (data.type === "typing" && data.name !== myName) {
+        clearTimeout(typingTimers[data.name]);
+        typingTimers[data.name] = setTimeout(function () {
+          removeTyping(data.name);
+        }, 3000);
+        showTyping();
+      }
+    };
+
+    socket.onclose = function () {
+      alert("Connection lost. Please refresh the page.");
+    };
+
+    // send "typing" at most once per second
+    get("messageInput").oninput = function () {
+      if (Date.now() - lastTypingSent >= 1000) {
+        send({ type: "typing" });
+        lastTypingSent = Date.now();
+      }
+    };
+
+    // Enter key also works
+    get("nameInput").onkeydown = function (e) {
+      if (e.key === "Enter") joinChat();
+    };
+    get("messageInput").onkeydown = function (e) {
+      if (e.key === "Enter") sendMessage();
+    };
+  </script>
+</body>
+</html>
